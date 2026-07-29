@@ -1,0 +1,40 @@
+{
+  "name": "cpp-three-layer",
+  "repos": [
+    {
+      "id": "foundation",
+      "path": "./foundation",
+      "layer": "foundation",
+      "include_paths": ["include/", "src/"]
+    },
+    {
+      "id": "engine",
+      "path": "./engine",
+      "layer": "engine",
+      "include_paths": ["include/", "src/"]
+    },
+    {
+      "id": "app",
+      "path": "./app",
+      "layer": "application",
+      "include_paths": ["include/", "src/"]
+    }
+  ],
+  "cross_repo_includes": [
+    {
+      "from": "engine",
+      "to": "foundation",
+      "mapping": { "foundation/": "./foundation/include/foundation/" }
+    },
+    {
+      "from": "app",
+      "to": "engine",
+      "mapping": { "engine/": "./engine/include/engine/" }
+    },
+    {
+      "from": "app",
+      "to": "foundation",
+      "mapping": { "foundation/": "./foundation/include/foundation/" }
+    }
+  ]
+}

@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MindGraph</title>
+<script src="/vendor/vis-network.min.js"></script>
+<style>
+:root {
+  --color-void: #06060a;
+  --color-deep: #0a0a10;
+  --color-surface: #101018;
+  --color-elevated: #16161f;
+  --color-hover: #1c1c28;
+  --color-border-subtle: #1e1e2a;
+  --color-border-default: #2a2a3a;
+  --color-text-primary: #e4e4ed;
+  --color-text-secondary: #8888a0;
+  --color-text-muted: #5a5a70;
+  --color-accent: #7c3aed;
+  --color-accent-dim: #5b21b6;
+  --font-ui: system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; background: var(--color-void); color: var(--color-text-primary); font-family: var(--font-ui); font-size: 13px; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-border-default); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-text-muted); }
+
+/* Layout */
+#app { display: flex; flex-direction: column; height: 100vh; }
+#header { height: 48px; min-height: 48px; display: flex; align-items: center; padding: 0 12px; gap: 12px; background: var(--color-deep); border-bottom: 1px solid var(--color-border-subtle); z-index: 100; }
+#main { flex: 1; display: flex; overflow: hidden; }
+#left-panel { width: 260px; min-width: 260px; background: var(--color-surface); border-right: 1px solid var(--color-border-subtle); display: flex; flex-direction: column; transition: margin-left 0.2s ease; }
+#left-panel.collapsed { margin-left: -260px; }
+#graph-area { flex: 1; position: relative; background: var(--color-void); }
+#graph-canvas { width: 100%; height: 100%; background: radial-gradient(circle at 50% 50%, rgba(124,58,237,0.03) 0%, transparent 70%); }
+#right-panel { width: 320px; min-width: 320px; background: var(--color-surface); border-left: 1px solid var(--color-border-subtle); display: flex; flex-direction: column; }
+#status-bar { height: 28px; min-height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; background: var(--color-deep); border-top: 1px solid var(--color-border-subtle); font-size: 11px; color: var(--color-text-secondary); }
+
+/* Header */
+.logo { font-size: 14px; font-weight: 700; color: var(--color-accent); text-shadow: 0 0 12px rgba(124,58,237,0.5); white-space: nowrap; user-select: none; }
+.logo span { color: var(--color-text-primary); }
+#repo-select { background: var(--color-elevated); border: 1px solid var(--color-border-subtle); color: var(--color-text-primary); padding: 5px 10px; font-size: 12px; border-radius: 0; outline: none; cursor: pointer; max-width: 160px; }
+#repo-select:hover { border-color: var(--color-border-default); }
+.search-wrap { position: relative; flex: 1; max-width: 420px; }
+#search-input { width: 100%; background: var(--color-elevated); border: 1px solid var(--color-border-subtle); color: var(--color-text-primary); padding: 6px 12px 6px 32px; font-size: 12px; font-family: var(--font-mono); outline: none; transition: border-color 0.2s; }
+#search-input:focus { border-color: var(--color-accent); }
+#search-input::placeholder { color: var(--color-text-muted); }
+.search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--color-text-muted); font-size: 12px; pointer-events: none; }
+.search-kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--color-text-muted); border: 1px solid var(--color-border-subtle); padding: 1px 4px; background: var(--color-surface); }
+#search-results { position: absolute; top: 100%; left: 0; right: 0; background: var(--color-elevated); border: 1px solid var(--color-border-default); max-height: 320px; overflow-y: auto; display: none; z-index: 200; }
+#search-results.visible { display: block; }
+.search-item { padding: 8px 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 12px; border-left: 2px solid transparent; }
+.search-item:hover, .search-item.active { background: var(--color-hover); border-left-color: #f59e0b; }
+.search-item .kind-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.search-item .name { font-family: var(--font-mono); color: var(--color-text-primary); }
+.search-item .meta { color: var(--color-text-muted); font-size: 11px; margin-left: auto; }
+.header-stats { font-size: 11px; color: var(--color-text-muted); white-space: nowrap; margin-left: auto; }
+.badge { display: inline-block; padding: 2px 8px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; background: rgba(124,58,237,0.15); color: var(--color-accent); border: 1px solid var(--color-accent-dim); }
+
+/* Left Panel */
+.panel-tabs { display: flex; border-bottom: 1px solid var(--color-border-subtle); }
+.panel-tab { flex: 1; padding: 8px 0; text-align: center; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-text-muted); cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s; }
+.panel-tab:hover { color: var(--color-text-secondary); }
+.panel-tab.active { color: var(--color-accent); border-bottom-color: var(--color-accent); }
+.panel-content { flex: 1; overflow-y: auto; padding: 8px; }
+.panel-section { display: none; }
+.panel-section.active { display: block; }
+.filter-input { width: 100%; background: var(--color-elevated); border: 1px solid var(--color-border-subtle); color: var(--color-text-primary); padding: 5px 8px; font-size: 11px; margin-bottom: 8px; outline: none; }
+.filter-input:focus { border-color: var(--color-accent); }
+.tree-item { padding: 3px 6px; cursor: pointer; font-size: 12px; font-family: var(--font-mono); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.15s; }
+.tree-item:hover { background: var(--color-hover); color: var(--color-text-primary); }
+.tree-item.dir { color: var(--color-text-primary); font-weight: 500; }
+.tree-item.repo { color: var(--color-accent); font-weight: 600; font-family: var(--font-ui); }
+.tree-children { padding-left: 12px; }
+.tree-toggle { cursor: pointer; user-select: none; }
+.tree-toggle::before { content: '▸ '; color: var(--color-text-muted); }
+.tree-toggle.open::before { content: '▾ '; }
+.filter-group { margin-bottom: 12px; }
+.filter-group-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-text-muted); margin-bottom: 6px; }
+.filter-check { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 12px; color: var(--color-text-secondary); cursor: pointer; }
+.filter-check:hover { color: var(--color-text-primary); }
+.filter-check input[type="checkbox"] { accent-color: var(--color-accent); width: 13px; height: 13px; }
+.filter-check .dot { width: 8px; height: 8px; border-radius: 50%; }
+.entity-count { padding: 8px; font-size: 11px; color: var(--color-text-muted); border-top: 1px solid var(--color-border-subtle); text-align: center; }
+
+/* Graph controls */
+.graph-controls { position: absolute; bottom: 16px; right: 16px; display: flex; flex-direction: column; gap: 4px; z-index: 50; }
+.graph-btn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; background: var(--color-elevated); border: 1px solid var(--color-border-subtle); color: var(--color-text-secondary); cursor: pointer; font-size: 14px; transition: all 0.2s; }
+.graph-btn:hover { background: var(--color-hover); color: var(--color-text-primary); border-color: var(--color-accent); }
+.graph-btn.active { background: rgba(124,58,237,0.15); color: var(--color-accent); border-color: var(--color-accent); }
+.layout-selector { position: absolute; top: 12px; left: 12px; display: flex; gap: 4px; z-index: 50; }
+.layout-btn { padding: 4px 10px; font-size: 11px; background: var(--color-elevated); border: 1px solid var(--color-border-subtle); color: var(--color-text-secondary); cursor: pointer; transition: all 0.2s; }
+.layout-btn:hover { border-color: var(--color-border-default); color: var(--color-text-primary); }
+.layout-btn.active { background: rgba(124,58,237,0.15); color: var(--color-accent); border-color: var(--color-accent); }
+.collapse-btn { position: absolute; top: 12px; left: 12px; z-index: 50; width: 24px; height: 24px; display: none; align-items: center; justify-content: center; background: var(--color-elevated); border: 1px solid var(--color-border-subtle); color: var(--color-text-secondary); cursor: pointer; font-size: 12px; }
+
+/* Right Panel */
+.right-tabs { display: flex; border-bottom: 1px solid var(--color-border-subtle); }
+.right-tab { flex: 1; padding: 8px 0; text-align: center; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-text-muted); cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s; }
+.right-tab:hover { color: var(--color-text-secondary); }
+.right-tab.active { color: var(--color-accent); border-bottom-color: var(--color-accent); }
+.right-content { flex: 1; overflow-y: auto; padding: 12px; }
+.right-section { display: none; }
+.right-section.active { display: block; }
+.detail-empty { color: var(--color-text-muted); font-size: 12px; text-align: center; padding: 40px 0; }
+.detail-row { margin-bottom: 10px; }
+.detail-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--color-text-muted); margin-bottom: 2px; }
+.detail-value { font-size: 12px; color: var(--color-text-primary); word-break: break-all; }
+.detail-value.mono { font-family: var(--font-mono); font-size: 11px; }
+.detail-value.accent { color: var(--color-accent); }
+.detail-signature { font-family: var(--font-mono); font-size: 11px; background: var(--color-elevated); padding: 8px; border: 1px solid var(--color-border-subtle); color: var(--color-text-secondary); overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+.detail-doc { font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; font-style: italic; }
+.caller-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; cursor: pointer; font-size: 12px; border-left: 2px solid transparent; transition: all 0.15s; }
+.caller-item:hover { background: var(--color-hover); border-left-color: #f59e0b; }
+.caller-item .name { font-family: var(--font-mono); color: var(--color-text-primary); }
+.caller-item .repo-badge { font-size: 9px; padding: 1px 5px; background: rgba(124,58,237,0.12); color: var(--color-accent); border: 1px solid var(--color-accent-dim); margin-left: auto; white-space: nowrap; }
+.impact-group { margin-bottom: 12px; }
+.impact-depth { font-size: 11px; font-weight: 600; color: var(--color-text-muted); margin-bottom: 4px; }
+.impact-item { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; }
+.impact-item .name { font-family: var(--font-mono); color: var(--color-text-secondary); }
+.confidence-bar { width: 40px; height: 4px; background: var(--color-elevated); margin-left: auto; }
+.confidence-fill { height: 100%; background: var(--color-accent); }
+
+/* Status bar */
+.status-left { display: flex; align-items: center; gap: 6px; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; }
+.status-dot.loading { background: #f59e0b; animation: pulse 1s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+/* Loading overlay */
+#loading-overlay { position: fixed; inset: 0; background: var(--color-void); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 9999; transition: opacity 0.3s; }
+#loading-overlay.hidden { opacity: 0; pointer-events: none; }
+.loading-orb { width: 64px; height: 64px; border-radius: 50%; background: radial-gradient(circle, var(--color-accent) 0%, var(--color-accent-dim) 50%, transparent 70%); animation: orb-pulse 1.5s ease-in-out infinite; }
+@keyframes orb-pulse { 0%, 100% { transform: scale(1); opacity: 0.8; box-shadow: 0 0 30px rgba(124,58,237,0.3); } 50% { transform: scale(1.15); opacity: 1; box-shadow: 0 0 60px rgba(124,58,237,0.5); } }
+.loading-text { margin-top: 20px; font-size: 13px; color: var(--color-text-secondary); }
+
+/* Graph legend */
+.graph-legend { position: absolute; bottom: 16px; left: 16px; z-index: 50; background: rgba(16,16,24,0.9); border: 1px solid var(--color-border-subtle); padding: 8px 10px; font-size: 10px; display: flex; flex-wrap: wrap; gap: 6px 12px; max-width: 240px; }
+.legend-item { display: flex; align-items: center; gap: 4px; color: var(--color-text-muted); }
+.legend-dot { width: 7px; height: 7px; border-radius: 50%; }
+
+/* vis-network tooltip override */
+div.vis-tooltip { background: var(--color-elevated) !important; border: 1px solid var(--color-border-default) !important; color: var(--color-text-primary) !important; font-family: var(--font-mono) !important; font-size: 11px !important; padding: 6px 10px !important; white-space: pre-line !important; box-shadow: 0 4px 12px rgba(0,0,0,0.5) !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- Header -->
+  <header id="header">
+    <div class="logo">◆ <span>MindGraph</span></div>
+    <button class="graph-btn" id="btn-toggle-left" title="Toggle Panel" style="width:26px;height:26px;font-size:11px;">☰</button>
+    <select id="repo-select"><option value="">All Repos</option></select>
+    <div class="search-wrap">
+      <span class="search-icon">⌕</span>
+      <input id="search-input" type="text" placeholder="Search nodes..." autocomplete="off" spellcheck="false">
+      <span class="search-kbd">⌘K</span>
+      <div id="search-results"></div>
+    </div>
+    <div class="header-stats" id="header-stats"></div>
+    <span class="badge">Serve</span>
+  </header>
+
+  <!-- Main -->
+  <div id="main">
+    <!-- Left Panel -->
+    <aside id="left-panel">
+      <div class="panel-tabs">
+        <div class="panel-tab active" data-tab="explorer">Explorer</div>
+        <div class="panel-tab" data-tab="filters">Filters</div>
+      </div>
+      <div class="panel-content">
+        <div class="panel-section active" id="sec-explorer">
+          <input class="filter-input" id="tree-filter" placeholder="Filter files...">
+          <div id="file-tree"></div>
+        </div>
+        <div class="panel-section" id="sec-filters">
+          <div class="filter-group">
+            <div class="filter-group-title">Node Kinds</div>
+            <div id="kind-filters"></div>
+          </div>
+          <div class="filter-group">
+            <div class="filter-group-title">Layers</div>
+            <div id="layer-filters"></div>
+          </div>
+          <div class="filter-group">
+            <div class="filter-group-title">Edge Types</div>
+            <div id="edge-filters"></div>
+          </div>
+        </div>
+      </div>
+      <div class="entity-count" id="entity-count">0 entities</div>
+    </aside>
+
+    <!-- Graph -->
+    <div id="graph-area">
+      <div id="graph-canvas"></div>
+      <div class="layout-selector">
+        <div class="layout-btn active" data-layout="force">Force</div>
+        <div class="layout-btn" data-layout="hierarchical">Hierarchical</div>
+      </div>
+      <div class="graph-controls">
+        <div class="graph-btn" id="btn-zoom-in" title="Zoom In">+</div>
+        <div class="graph-btn" id="btn-zoom-out" title="Zoom Out">−</div>
+        <div class="graph-btn" id="btn-fit" title="Fit">⊡</div>
+        <div class="graph-btn active" id="btn-physics" title="Toggle Physics">⚡</div>
+      </div>
+      <div class="graph-legend" id="graph-legend"></div>
+    </div>
+
+    <!-- Right Panel -->
+    <aside id="right-panel">
+      <div class="right-tabs">
+        <div class="right-tab active" data-tab="details">Details</div>
+        <div class="right-tab" data-tab="callers">Callers</div>
+        <div class="right-tab" data-tab="callees">Callees</div>
+        <div class="right-tab" data-tab="impact">Impact</div>
+      </div>
+      <div class="right-content">
+        <div class="right-section active" id="sec-details">
+          <div class="detail-empty">Select a node to view details</div>
+        </div>
+        <div class="right-section" id="sec-callers">
+          <div class="detail-empty">Select a node to view callers</div>
+        </div>
+        <div class="right-section" id="sec-callees">
+          <div class="detail-empty">Select a node to view callees</div>
+        </div>
+        <div class="right-section" id="sec-impact">
+          <div class="detail-empty">Select a node to view impact</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Status Bar -->
+  <footer id="status-bar">
+    <div class="status-left">
+      <div class="status-dot" id="status-dot"></div>
+      <span id="status-text">Ready</span>
+    </div>
+    <div id="status-stats"></div>
+  </footer>
+</div>
+
+<!-- Loading Overlay -->
+<div id="loading-overlay">
+  <div class="loading-orb"></div>
+  <div class="loading-text">Building knowledge graph...</div>
+</div>
+
+<script>
+(function() {
+'use strict';
+
+const KIND_COLORS = {
+  file: '#3b82f6', class: '#f59e0b', struct: '#f59e0b', function: '#10b981',
+  method: '#14b8a6', interface: '#ec4899', namespace: '#6366f1',
+  enum: '#a855f7', macro: '#6b7280', typedef: '#6b7280'
+};
+const LAYERS = ['foundation', 'middleware', 'application'];
+const EDGE_TYPES = ['calls', 'inherits', 'implements', 'uses', 'contains'];
+
+let network = null;
+let allNodes = [];
+let allEdges = [];
+let nodeMap = {};
+let selectedNode = null;
+let physicsEnabled = true;
+let currentLayout = 'force';
+let activeKinds = new Set(Object.keys(KIND_COLORS));
+let activeLayers = new Set(LAYERS);
+let activeEdgeTypes = new Set(EDGE_TYPES);
+
+// DOM refs
+const searchInput = document.getElementById('search-input');
+const searchResults = document.getElementById('search-results');
+const loadingOverlay = document.getElementById('loading-overlay');
+const statusDot = document.getElementById('status-dot');
+const statusText = document.getElementById('status-text');
+const statusStats = document.getElementById('status-stats');
+const headerStats = document.getElementById('header-stats');
+const entityCount = document.getElementById('entity-count');
+const repoSelect = document.getElementById('repo-select');
+
+// Init
+async function init() {
+  setStatus('loading', 'Loading graph...');
+  setupTabs();
+  setupFilters();
+  setupSearch();
+  setupGraphControls();
+  setupKeyboard();
+  buildLegend();
+  await loadRepos();
+  await loadGraph();
+}
+
+function buildLegend() {
+  const el = document.getElementById('graph-legend');
+  const kinds = ['file', 'class', 'function', 'method', 'interface', 'namespace', 'enum', 'macro'];
+  el.innerHTML = kinds.map(k =>
+    `<span class="legend-item"><span class="legend-dot" style="background:${KIND_COLORS[k]}"></span>${k}</span>`
+  ).join('');
+}
+
+function setStatus(state, text) {
+  statusDot.className = 'status-dot' + (state === 'loading' ? ' loading' : '');
+  statusText.textContent = text;
+}
+
+// API
+async function loadRepos() {
+  try {
+    const res = await fetch('/api/repos');
+    if (!res.ok) return;
+    const repos = await res.json();
+    const list = Array.isArray(repos) ? repos : (repos.repos || []);
+    list.forEach(r => {
+      const name = typeof r === 'string' ? r : (r.name || r.id);
+      const opt = document.createElement('option');
+      opt.value = name; opt.textContent = name;
+      repoSelect.appendChild(opt);
+    });
+  } catch(e) { /* repos endpoint optional */ }
+}
+
+async function loadGraph() {
+  try {
+    const res = await fetch('/api/graph');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    processData(data);
+    renderGraph();
+    buildFileTree(data);
+    updateStats();
+    loadingOverlay.classList.add('hidden');
+    setStatus('ready', 'Ready');
+  } catch(e) {
+    loadingOverlay.querySelector('.loading-text').textContent = 'Failed to load graph: ' + e.message;
+    setStatus('error', 'Error');
+  }
+}
+
+function processData(data) {
+  const nodes = data.nodes || [];
+  const edges = data.edges || data.links || [];
+  const degreeMap = {};
+  edges.forEach(e => {
+    const s = e.source || e.from, t = e.target || e.to;
+    degreeMap[s] = (degreeMap[s] || 0) + 1;
+    degreeMap[t] = (degreeMap[t] || 0) + 1;
+  });
+
+  allNodes = nodes.map(n => {
+    const id = n.id || n.name;
+    const kind = (n.kind || n.type || 'file').toLowerCase();
+    const degree = degreeMap[id] || 0;
+    const size = Math.max(6, Math.min(30, 6 + degree * 1.5));
+    nodeMap[id] = n;
+    return {
+      id, label: n.name || id, kind,
+      repo: n.repo || '', layer: n.layer || '',
+      file: n.file || '', line: n.line || 0,
+      signature: n.signature || '', docstring: n.docstring || n.doc || '',
+      qualifiedName: n.qualified_name || n.qualifiedName || n.name || id,
+      color: { background: KIND_COLORS[kind] || '#6b7280', border: KIND_COLORS[kind] || '#6b7280',
+               highlight: { background: '#fff', border: KIND_COLORS[kind] || '#6b7280' } },
+      size, font: { color: '#e4e4ed', size: 11, face: 'system-ui' },
+      shape: 'dot', borderWidth: 1,
+      title: `${n.name || id}\n${kind} • ${n.repo || 'local'}`
+    };
+  });
+
+  allEdges = edges.map((e, i) => {
+    const s = e.source || e.from, t = e.target || e.to;
+    const crossRepo = nodeMap[s] && nodeMap[t] && nodeMap[s].repo !== nodeMap[t].repo && nodeMap[s].repo && nodeMap[t].repo;
+    const rel = (e.relation || e.type || 'calls').toLowerCase();
+    return {
+      id: 'e' + i, from: s, to: t, relation: rel, crossRepo,
+      color: { color: crossRepo ? '#7c3aed' : '#2a2a3a', highlight: '#7c3aed', hover: '#5a5a70' },
+      width: crossRepo ? 1.5 : 0.8,
+      dashes: crossRepo ? [5, 3] : false,
+      arrows: { to: { enabled: true, scaleFactor: 0.5 } },
+      smooth: { type: 'continuous', roundness: 0.2 }
+    };
+  });
+}
+
+function renderGraph() {
+  const container = document.getElementById('graph-canvas');
+  const nodesDS = new vis.DataSet(getFilteredNodes());
+  const edgesDS = new vis.DataSet(getFilteredEdges());
+  const options = getLayoutOptions();
+
+  if (network) network.destroy();
+  network = new vis.Network(container, { nodes: nodesDS, edges: edgesDS }, options);
+
+  network.on('click', params => {
+    if (params.nodes.length > 0) selectNode(params.nodes[0]);
+    else deselectNode();
+  });
+  network.on('doubleClick', params => {
+    if (params.nodes.length > 0) {
+      network.focus(params.nodes[0], { scale: 1.5, animation: { duration: 400, easingFunction: 'easeInOutQuad' } });
+      network.selectNodes([params.nodes[0]]);
+      selectNode(params.nodes[0]);
+    }
+  });
+  network.on('stabilizationProgress', params => {
+    const pct = Math.round((params.iterations / params.total) * 100);
+    const txt = loadingOverlay.querySelector('.loading-text');
+    if (txt) txt.textContent = `Building knowledge graph... ${pct}%`;
+  });
+  network.on('stabilizationIterationsDone', () => {
+    loadingOverlay.classList.add('hidden');
+  });
+
+  window._nodesDS = nodesDS;
+  window._edgesDS = edgesDS;
+}
+
+function getLayoutOptions() {
+  const base = {
+    interaction: { hover: true, tooltipDelay: 100, zoomSpeed: 0.6, navigationButtons: false },
+    physics: { enabled: physicsEnabled, solver: 'forceAtlas2Based',
+      forceAtlas2Based: { gravitationalConstant: -40, centralGravity: 0.008, springLength: 100, springConstant: 0.04, damping: 0.4 },
+      stabilization: { iterations: 150, updateInterval: 25 } },
+    nodes: { borderWidthSelected: 2 },
+    edges: { hoverWidth: 0.5, selectionWidth: 1 }
+  };
+  if (currentLayout === 'hierarchical') {
+    base.layout = { hierarchical: { direction: 'UD', sortMethod: 'directed', levelSeparation: 120, nodeSpacing: 80 } };
+    base.physics.solver = 'hierarchicalRepulsion';
+    base.physics.hierarchicalRepulsion = { centralGravity: 0.0, springLength: 100, springConstant: 0.01, nodeDistance: 120, damping: 0.09 };
+  }
+  return base;
+}
+
+function getFilteredNodes() {
+  const repo = repoSelect.value;
+  return allNodes.filter(n => {
+    if (!activeKinds.has(n.kind)) return false;
+    if (n.layer && !activeLayers.has(n.layer)) return false;
+    if (repo && n.repo !== repo) return false;
+    return true;
+  });
+}
+
+function getFilteredEdges() {
+  const visibleIds = new Set(getFilteredNodes().map(n => n.id));
+  return allEdges.filter(e => {
+    if (!visibleIds.has(e.from) || !visibleIds.has(e.to)) return false;
+    if (activeEdgeTypes.has(e.relation)) return true;
+    return EDGE_TYPES.some(t => activeEdgeTypes.has(t) && e.relation.includes(t));
+  });
+}
+
+function applyFilters() {
+  if (!network) return;
+  const nodes = getFilteredNodes();
+  const nodeIds = new Set(nodes.map(n => n.id));
+  const edges = allEdges.filter(e => nodeIds.has(e.from) && nodeIds.has(e.to));
+  window._nodesDS.clear();
+  window._nodesDS.add(nodes);
+  window._edgesDS.clear();
+  window._edgesDS.add(edges);
+  updateStats();
+}
+
+// Node selection
+function selectNode(id) {
+  selectedNode = id;
+  const node = nodeMap[id];
+  if (!node) return;
+  highlightNeighbors(id);
+  renderDetails(node);
+  renderCallers(id);
+  renderCallees(id);
+  renderImpact(id);
+}
+
+function deselectNode() {
+  selectedNode = null;
+  if (network) network.unselectAll();
+  document.getElementById('sec-details').innerHTML = '<div class="detail-empty">Select a node to view details</div>';
+  document.getElementById('sec-callers').innerHTML = '<div class="detail-empty">Select a node to view callers</div>';
+  document.getElementById('sec-callees').innerHTML = '<div class="detail-empty">Select a node to view callees</div>';
+  document.getElementById('sec-impact').innerHTML = '<div class="detail-empty">Select a node to view impact</div>';
+}
+
+function highlightNeighbors(id) {
+  const connectedNodes = network.getConnectedNodes(id);
+  const connectedEdges = network.getConnectedEdges(id);
+  const allVisible = window._nodesDS.getIds();
+  const updates = [];
+  allVisible.forEach(nid => {
+    const isNeighbor = nid === id || connectedNodes.includes(nid);
+    updates.push({ id: nid, opacity: isNeighbor ? 1 : 0.15, font: { color: isNeighbor ? '#e4e4ed' : '#3a3a4a', size: 11, face: 'system-ui' } });
+  });
+  window._nodesDS.update(updates);
+}
+
+function renderDetails(node) {
+  const kind = (node.kind || node.type || '').toLowerCase();
+  const rows = [
+    ['Name', node.name || node.id, ''],
+    ['Qualified Name', node.qualified_name || node.qualifiedName || node.name || node.id, 'mono'],
+    ['Kind', kind, 'accent'],
+    ['Repository', node.repo || 'local', ''],
+    ['Layer', node.layer || '—', ''],
+    ['File', node.file || '—', 'mono'],
+    ['Line', node.line || '—', ''],
+  ];
+  let html = rows.map(([label, value, cls]) =>
+    `<div class="detail-row"><div class="detail-label">${label}</div><div class="detail-value ${cls}">${escHtml(String(value))}</div></div>`
+  ).join('');
+  if (node.signature) html += `<div class="detail-row"><div class="detail-label">Signature</div><div class="detail-signature">${escHtml(node.signature)}</div></div>`;
+  if (node.docstring || node.doc) html += `<div class="detail-row"><div class="detail-label">Documentation</div><div class="detail-doc">${escHtml(node.docstring || node.doc)}</div></div>`;
+  document.getElementById('sec-details').innerHTML = html;
+}
+
+function renderCallers(id) {
+  const callers = allEdges.filter(e => e.to === id).map(e => ({ node: nodeMap[e.from], edge: e })).filter(c => c.node);
+  const el = document.getElementById('sec-callers');
+  if (!callers.length) { el.innerHTML = '<div class="detail-empty">No callers found</div>'; return; }
+  el.innerHTML = callers.map(c =>
+    `<div class="caller-item" data-id="${escAttr(c.node.id || c.node.name)}"><span class="kind-dot" style="width:8px;height:8px;border-radius:50%;background:${KIND_COLORS[(c.node.kind||'').toLowerCase()] || '#6b7280'}"></span><span class="name">${escHtml(c.node.name || c.node.id)}</span><span class="repo-badge">${escHtml(c.node.repo || 'local')}</span></div>`
+  ).join('');
+  el.querySelectorAll('.caller-item').forEach(item => {
+    item.addEventListener('click', () => navigateToNode(item.dataset.id));
+  });
+}
+
+function renderCallees(id) {
+  const callees = allEdges.filter(e => e.from === id).map(e => ({ node: nodeMap[e.to], edge: e })).filter(c => c.node);
+  const el = document.getElementById('sec-callees');
+  if (!callees.length) { el.innerHTML = '<div class="detail-empty">No callees found</div>'; return; }
+  el.innerHTML = callees.map(c =>
+    `<div class="caller-item" data-id="${escAttr(c.node.id || c.node.name)}"><span class="kind-dot" style="width:8px;height:8px;border-radius:50%;background:${KIND_COLORS[(c.node.kind||'').toLowerCase()] || '#6b7280'}"></span><span class="name">${escHtml(c.node.name || c.node.id)}</span><span class="repo-badge">${escHtml(c.node.repo || 'local')}</span></div>`
+  ).join('');
+  el.querySelectorAll('.caller-item').forEach(item => {
+    item.addEventListener('click', () => navigateToNode(item.dataset.id));
+  });
+}
+
+function renderImpact(id) {
+  const el = document.getElementById('sec-impact');
+  const visited = new Set([id]);
+  const depths = [];
+  let frontier = [id];
+  for (let d = 1; d <= 4 && frontier.length; d++) {
+    const next = [];
+    frontier.forEach(nid => {
+      allEdges.filter(e => e.to === nid || e.from === nid).forEach(e => {
+        const other = e.from === nid ? e.to : e.from;
+        if (!visited.has(other)) { visited.add(other); next.push(other); }
+      });
+    });
+    if (next.length) depths.push({ depth: d, nodes: next.slice(0, 12) });
+    frontier = next;
+  }
+  if (!depths.length) { el.innerHTML = '<div class="detail-empty">No impact detected</div>'; return; }
+  el.innerHTML = depths.map(g => {
+    const confidence = Math.max(20, 100 - g.depth * 25);
+    return `<div class="impact-group"><div class="impact-depth">Depth ${g.depth} (${g.nodes.length} nodes)</div>` +
+      g.nodes.map(nid => {
+        const n = nodeMap[nid];
+        return `<div class="impact-item"><span class="name">${escHtml(n ? (n.name || nid) : nid)}</span><div class="confidence-bar"><div class="confidence-fill" style="width:${confidence}%"></div></div></div>`;
+      }).join('') + '</div>';
+  }).join('');
+}
+
+function navigateToNode(id) {
+  if (!network) return;
+  network.focus(id, { scale: 1.2, animation: { duration: 400, easingFunction: 'easeInOutQuad' } });
+  network.selectNodes([id]);
+  selectNode(id);
+}
+
+// File tree
+function buildFileTree(data) {
+  const nodes = data.nodes || [];
+  const tree = {};
+  nodes.forEach(n => {
+    const repo = n.repo || 'local';
+    const file = n.file || '';
+    if (!file) return;
+    if (!tree[repo]) tree[repo] = {};
+    const parts = file.split('/');
+    let cur = tree[repo];
+    parts.forEach((p, i) => {
+      if (i === parts.length - 1) { if (!cur._files) cur._files = []; cur._files.push(p); }
+      else { if (!cur[p]) cur[p] = {}; cur = cur[p]; }
+    });
+  });
+  const container = document.getElementById('file-tree');
+  container.innerHTML = renderTree(tree, 0);
+  container.querySelectorAll('.tree-toggle').forEach(el => {
+    el.addEventListener('click', () => {
+      el.classList.toggle('open');
+      const children = el.nextElementSibling;
+      if (children) children.style.display = children.style.display === 'none' ? 'block' : 'none';
+    });
+  });
+}
+
+function renderTree(obj, depth) {
+  let html = '';
+  const repos = Object.keys(obj);
+  repos.forEach(key => {
+    if (key === '_files') return;
+    const val = obj[key];
+    if (depth === 0) {
+      html += `<div class="tree-item repo tree-toggle open">${escHtml(key)}</div><div class="tree-children">${renderTree(val, depth + 1)}</div>`;
+    } else if (val._files || Object.keys(val).some(k => k !== '_files')) {
+      html += `<div class="tree-item dir tree-toggle">${escHtml(key)}/</div><div class="tree-children" style="display:none">`;
+      if (val._files) val._files.forEach(f => { html += `<div class="tree-item">${escHtml(f)}</div>`; });
+      Object.keys(val).filter(k => k !== '_files').forEach(k => { html += renderTree({ [k]: val[k] }, depth + 1); });
+      html += '</div>';
+    }
+  });
+  if (obj._files && depth === 0) obj._files.forEach(f => { html += `<div class="tree-item">${escHtml(f)}</div>`; });
+  return html;
+}
+
+// Stats
+function updateStats() {
+  const nodeCount = allNodes.length;
+  const edgeCount = allEdges.length;
+  const crossRepo = allEdges.filter(e => e.crossRepo).length;
+  const layers = new Set(allNodes.map(n => n.layer).filter(Boolean)).size || LAYERS.length;
+  const statsStr = `${fmt(nodeCount)} nodes • ${fmt(edgeCount)} edges • ${fmt(crossRepo)} cross-repo • ${layers} layers`;
+  statusStats.textContent = statsStr;
+  headerStats.textContent = `${fmt(nodeCount)} nodes / ${fmt(edgeCount)} edges`;
+  entityCount.textContent = `${fmt(nodeCount)} entities`;
+}
+
+// Filters UI
+function setupFilters() {
+  const kindContainer = document.getElementById('kind-filters');
+  Object.entries(KIND_COLORS).forEach(([kind, color]) => {
+    kindContainer.innerHTML += `<label class="filter-check"><input type="checkbox" checked data-kind="${kind}"><span class="dot" style="background:${color}"></span>${kind}</label>`;
+  });
+  kindContainer.addEventListener('change', e => {
+    const kind = e.target.dataset.kind;
+    if (e.target.checked) activeKinds.add(kind); else activeKinds.delete(kind);
+    applyFilters();
+  });
+
+  const layerContainer = document.getElementById('layer-filters');
+  LAYERS.forEach(layer => {
+    layerContainer.innerHTML += `<label class="filter-check"><input type="checkbox" checked data-layer="${layer}">${layer}</label>`;
+  });
+  layerContainer.addEventListener('change', e => {
+    const layer = e.target.dataset.layer;
+    if (e.target.checked) activeLayers.add(layer); else activeLayers.delete(layer);
+    applyFilters();
+  });
+
+  const edgeContainer = document.getElementById('edge-filters');
+  EDGE_TYPES.forEach(type => {
+    edgeContainer.innerHTML += `<label class="filter-check"><input type="checkbox" checked data-edge="${type}">${type}</label>`;
+  });
+  edgeContainer.addEventListener('change', e => {
+    const type = e.target.dataset.edge;
+    if (e.target.checked) activeEdgeTypes.add(type); else activeEdgeTypes.delete(type);
+    applyFilters();
+  });
+
+  repoSelect.addEventListener('change', applyFilters);
+  document.getElementById('tree-filter').addEventListener('input', e => {
+    const q = e.target.value.toLowerCase();
+    document.querySelectorAll('#file-tree .tree-item:not(.repo):not(.dir)').forEach(el => {
+      el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
+}
+
+// Tabs
+function setupTabs() {
+  document.querySelectorAll('.panel-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.panel-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.panel-section').forEach(s => s.classList.remove('active'));
+      tab.classList.add('active');
+      document.getElementById('sec-' + tab.dataset.tab).classList.add('active');
+    });
+  });
+  document.querySelectorAll('.right-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.right-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.right-section').forEach(s => s.classList.remove('active'));
+      tab.classList.add('active');
+      document.getElementById('sec-' + tab.dataset.tab).classList.add('active');
+    });
+  });
+  document.querySelectorAll('.layout-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.layout-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentLayout = btn.dataset.layout;
+      renderGraph();
+      if (selectedNode) selectNode(selectedNode);
+    });
+  });
+}
+
+// Graph controls
+function setupGraphControls() {
+  document.getElementById('btn-zoom-in').addEventListener('click', () => {
+    if (!network) return;
+    const s = network.getScale();
+    network.moveTo({ scale: s * 1.3, animation: { duration: 200 } });
+  });
+  document.getElementById('btn-zoom-out').addEventListener('click', () => {
+    if (!network) return;
+    const s = network.getScale();
+    network.moveTo({ scale: s / 1.3, animation: { duration: 200 } });
+  });
+  document.getElementById('btn-fit').addEventListener('click', () => {
+    if (network) network.fit({ animation: { duration: 300, easingFunction: 'easeInOutQuad' } });
+  });
+  document.getElementById('btn-physics').addEventListener('click', function() {
+    physicsEnabled = !physicsEnabled;
+    this.classList.toggle('active', physicsEnabled);
+    if (network) network.setOptions({ physics: { enabled: physicsEnabled } });
+  });
+  document.getElementById('btn-toggle-left').addEventListener('click', () => {
+    document.getElementById('left-panel').classList.toggle('collapsed');
+    setTimeout(() => { if (network) network.redraw(); }, 220);
+  });
+  window.addEventListener('resize', () => {
+    if (network) network.redraw();
+  });
+}
+
+// Search
+function setupSearch() {
+  let searchIdx = -1;
+  const doSearch = debounce(() => {
+    const q = searchInput.value.trim().toLowerCase();
+    if (q.length < 2) { searchResults.classList.remove('visible'); return; }
+    const matches = allNodes.filter(n =>
+      (n.label || '').toLowerCase().includes(q) ||
+      (n.qualifiedName || '').toLowerCase().includes(q)
+    ).slice(0, 20);
+    if (!matches.length) { searchResults.classList.remove('visible'); return; }
+    searchIdx = -1;
+    searchResults.innerHTML = matches.map((n, i) =>
+      `<div class="search-item" data-idx="${i}" data-id="${escAttr(n.id)}"><span class="kind-dot" style="background:${KIND_COLORS[n.kind] || '#6b7280'}"></span><span class="name">${escHtml(n.label)}</span><span class="meta">${escHtml(n.kind)} • ${escHtml(n.repo || 'local')}</span></div>`
+    ).join('');
+    searchResults.classList.add('visible');
+    searchResults.querySelectorAll('.search-item').forEach(item => {
+      item.addEventListener('click', () => { navigateToNode(item.dataset.id); searchResults.classList.remove('visible'); searchInput.blur(); });
+    });
+  }, 150);
+  searchInput.addEventListener('input', doSearch);
+
+  searchInput.addEventListener('keydown', e => {
+    const items = searchResults.querySelectorAll('.search-item');
+    if (!items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); searchIdx = Math.min(searchIdx + 1, items.length - 1); updateSearchHighlight(items); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); searchIdx = Math.max(searchIdx - 1, 0); updateSearchHighlight(items); }
+    else if (e.key === 'Enter' && searchIdx >= 0) { e.preventDefault(); items[searchIdx].click(); }
+    else if (e.key === 'Escape') { searchResults.classList.remove('visible'); searchInput.blur(); }
+  });
+
+  searchInput.addEventListener('blur', () => { setTimeout(() => searchResults.classList.remove('visible'), 150); });
+}
+
+function updateSearchHighlight(items) {
+  items.forEach((el, i) => el.classList.toggle('active', i === searchIdx));
+  if (items[searchIdx]) items[searchIdx].scrollIntoView({ block: 'nearest' });
+}
+
+// Keyboard shortcuts
+function setupKeyboard() {
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); searchInput.focus(); searchInput.select(); }
+  });
+}
+
+// Debounce utility
+function debounce(fn, ms) {
+  let timer;
+  return function(...args) { clearTimeout(timer); timer = setTimeout(() => fn.apply(this, args), ms); };
+}
+
+// Helpers
+function escHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function escAttr(s) { return String(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function fmt(n) { return n.toLocaleString(); }
+
+// Boot
+init();
+})();
+</script>
+</body>
+</html>
